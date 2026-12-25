@@ -1,0 +1,2140 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>KAAN: Gök Vatan 3D — 5. Nesil Savaş Uçağı Prototipi</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Orbitron:wght@600;700;800&display=swap');
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070d19; font-family: 'Inter', sans-serif; color: #f8fafc; }
+    .font-hud { font-family: 'Orbitron', monospace; }
+    #game-container { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* HUD Glass Panels */
+    .hud-glass {
+      background: rgba(9, 17, 32, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    /* Crosshair & Target Lock */
+    #reticle {
+      position: fixed;
+      top: 50%; left: 50%;
+      width: 54px; height: 54px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 15;
+    }
+    #lock-box {
+      position: fixed;
+      width: 58px; height: 58px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 16;
+      display: none;
+      transition: border-color 0.15s;
+    }
+    .lock-locked {
+      animation: lockPulse 0.45s infinite alternate;
+    }
+    @keyframes lockPulse {
+      from { transform: translate(-50%, -50%) scale(1); }
+      to { transform: translate(-50%, -50%) scale(0.88); }
+    }
+
+    /* Virtual Joystick */
+    #joystick-zone {
+      position: fixed;
+      bottom: 20px; left: 20px;
+      width: 126px; height: 126px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.48);
+      border: 2px solid rgba(56, 189, 248, 0.38);
+      z-index: 25;
+      display: flex; align-items: center; justify-content: center;
+      backdrop-filter: blur(4px);
+    }
+    #joystick-knob {
+      width: 50px; height: 50px;
+      border-radius: 9999px;
+      background: radial-gradient(circle at 35% 35%, #38bdf8, #0284c7);
+      border: 2px solid rgba(255, 255, 255, 0.8);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+      transform: translate(0px, 0px);
+      pointer-events: none;
+    }
+
+    /* Action Buttons */
+    .action-btn {
+      transition: transform 0.08s ease, box-shadow 0.12s ease;
+    }
+    .action-btn:active {
+      transform: scale(0.92);
+    }
+
+    /* Radar Sweep */
+    @keyframes radarSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .radar-sweep {
+      animation: radarSpin 3.2s linear infinite;
+    }
+
+    /* Damage Flash */
+    #damage-vignette {
+      position: fixed; inset: 0; pointer-events: none; z-index: 18;
+      box-shadow: inset 0 0 90px rgba(239, 68, 68, 0);
+      transition: box-shadow 0.2s ease;
+    }
+    #damage-vignette.hit {
+      box-shadow: inset 0 0 110px rgba(239, 68, 68, 0.78);
+    }
+
+    /* Custom Scrollbar for Modals */
+    .modal-scroll::-webkit-scrollbar { width: 6px; }
+    .modal-scroll::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); }
+    .modal-scroll::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.45); border-radius: 9999px; }
+  </style>
+</head>
+<body>
+  <div id="game-container"></div>
+  <div id="damage-vignette"></div>
+
+  <!-- Center Crosshair -->
+  <div id="reticle" class="hidden">
+    <svg viewBox="0 0 64 64" class="w-full h-full opacity-80">
+      <circle cx="32" cy="32" r="20" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="6 4" />
+      <line x1="32" y1="6" x2="32" y2="16" stroke="#38bdf8" stroke-width="2" />
+      <line x1="32" y1="48" x2="32" y2="58" stroke="#38bdf8" stroke-width="2" />
+      <line x1="6" y1="32" x2="16" y2="32" stroke="#38bdf8" stroke-width="2" />
+      <line x1="48" y1="32" x2="58" y2="32" stroke="#38bdf8" stroke-width="2" />
+      <circle cx="32" cy="32" r="2.2" fill="#f43f5e" />
+    </svg>
+  </div>
+
+  <!-- Dynamic Target Lock Diamond -->
+  <div id="lock-box" class="border-2 border-emerald-400 rounded-sm">
+    <div id="lock-label" class="absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] font-hud font-bold px-1.5 py-0.5 rounded bg-slate-950/80 text-emerald-300 border border-emerald-400/40">
+      HEDEF
+    </div>
+    <div id="lock-dist" class="absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] font-hud text-slate-200 bg-slate-950/70 px-1 rounded">
+      0m
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud-layer" class="hidden fixed inset-0 pointer-events-none z-20">
+    <!-- Top Bar -->
+    <div class="flex items-start justify-between p-2.5 sm:p-4 gap-2">
+      <!-- Left Flight Telemetry -->
+      <div class="hud-glass rounded-xl px-3 py-2 pointer-events-auto flex flex-col gap-1 min-w-[140px] sm:min-w-[190px]">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-bold tracking-wider text-sky-400 uppercase">KAAN TF-X</span>
+          <span id="hud-map-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-red-600/80 text-white font-semibold">İSTANBUL</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs">
+          <div><span class="text-slate-400 text-[10px]">HIZ</span> <span id="hud-speed" class="font-hud text-sky-200 font-bold">840</span> <span class="text-[9px] text-slate-400">km/s</span></div>
+          <div><span class="text-slate-400 text-[10px]">İRTİFA</span> <span id="hud-alt" class="font-hud text-emerald-300 font-bold">320</span> <span class="text-[9px] text-slate-400">m</span></div>
+        </div>
+        <!-- Health Bar -->
+        <div class="mt-0.5">
+          <div class="flex justify-between text-[10px] mb-0.5">
+            <span class="text-slate-300">GÖVDE</span>
+            <span id="hud-hp-text" class="font-hud text-emerald-400">100%</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="hud-hp-bar" class="h-full bg-gradient-to-r from-emerald-500 to-sky-400 transition-all duration-150" style="width:100%"></div>
+          </div>
+        </div>
+        <!-- Boost Bar -->
+        <div>
+          <div class="flex justify-between text-[10px] mb-0.5">
+            <span class="text-slate-300">SÜPERSEYİR</span>
+            <span id="hud-boost-text" class="font-hud text-amber-300">100%</span>
+          </div>
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="hud-boost-bar" class="h-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-100" style="width:100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center Mission & Score -->
+      <div class="hud-glass rounded-xl px-3.5 py-2 text-center pointer-events-auto hidden sm:flex flex-col items-center">
+        <div class="flex items-center gap-3 text-xs">
+          <div><span class="text-slate-400">DALGA</span> <span id="hud-wave" class="font-hud font-bold text-amber-400 text-sm">1</span></div>
+          <div class="w-px h-3.5 bg-slate-600"></div>
+          <div><span class="text-slate-400">HEDEF</span> <span id="hud-enemies" class="font-hud font-bold text-rose-400 text-sm">0</span></div>
+          <div class="w-px h-3.5 bg-slate-600"></div>
+          <div><span class="text-slate-400">AR-GE</span> <span id="hud-credits" class="font-hud font-bold text-emerald-400 text-sm">250</span></div>
+        </div>
+        <div id="hud-status-msg" class="text-[11px] text-sky-200 mt-0.5 font-medium">AESA Radar Aktif — Hedeflere Kilitlen</div>
+      </div>
+
+      <!-- Right Controls & FPS -->
+      <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+        <div class="flex items-center gap-1.5">
+          <div class="hud-glass rounded-lg px-2 py-1 text-[10px] font-hud text-emerald-300 flex items-center gap-1.5">
+            <span id="hud-fps">60 FPS</span>
+            <span class="text-slate-500">|</span>
+            <span id="hud-gfx-label" class="text-sky-300">ORTA</span>
+          </div>
+          <button id="btn-mute" title="Sesi Aç/Kapat" class="hud-glass hover:bg-slate-800/90 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-200">
+            🔊
+          </button>
+          <button id="btn-hangar" class="bg-amber-500/90 hover:bg-amber-400 text-slate-950 font-bold rounded-lg px-2.5 py-1.5 text-xs shadow-lg">
+            🛠️ HANGAR
+          </button>
+          <button id="btn-settings" class="hud-glass hover:bg-slate-800/90 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-sky-200">
+            ⚙️ AYAR
+          </button>
+        </div>
+        <!-- Compact Mobile Score Strip -->
+        <div class="hud-glass rounded-lg px-2.5 py-1 flex sm:hidden items-center gap-2 text-[10px]">
+          <span>D:<b id="hud-wave-m" class="text-amber-400">1</b></span>
+          <span>H:<b id="hud-enemies-m" class="text-rose-400">0</b></span>
+          <span>AR-GE:<b id="hud-credits-m" class="text-emerald-400">250</b></span>
+        </div>
+        <!-- Mini AESA Radar -->
+        <div class="hud-glass rounded-full w-20 h-20 sm:w-24 sm:h-24 relative overflow-hidden border border-emerald-500/40 mt-0.5">
+          <div class="absolute inset-0 rounded-full border border-emerald-500/20 m-3"></div>
+          <div class="absolute inset-0 rounded-full border border-emerald-500/20 m-6"></div>
+          <div class="absolute top-1/2 left-0 right-0 h-px bg-emerald-500/20"></div>
+          <div class="absolute left-1/2 top-0 bottom-0 w-px bg-emerald-500/20"></div>
+          <div class="radar-sweep absolute inset-0 origin-center" style="background: conic-gradient(from 0deg, rgba(16,185,129,0.28) 0deg, rgba(16,185,129,0) 65deg);"></div>
+          <div class="absolute top-1/2 left-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 bg-sky-400 rounded-full shadow-[0_0_6px_#38bdf8]"></div>
+          <div id="radar-dots" class="absolute inset-0"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Incoming Missile Warning -->
+    <div id="missile-warning" class="hidden fixed top-24 left-1/2 -translate-x-1/2 bg-red-600/90 border border-red-300 text-white font-hud text-xs sm:text-sm font-bold px-4 py-1.5 rounded-full shadow-lg animate-pulse">
+      ⚠️ DÜŞMAN KİLİDİ — KAÇINMA (Q) / FLARE BAS!
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast-box" class="hidden fixed top-36 left-1/2 -translate-x-1/2 hud-glass border-emerald-400/50 text-emerald-200 text-xs sm:text-sm font-semibold px-4 py-2 rounded-xl shadow-xl">
+    </div>
+
+    <!-- Virtual Joystick (Bottom Left) -->
+    <div id="joystick-zone" class="pointer-events-auto">
+      <div id="joystick-knob"></div>
+    </div>
+
+    <!-- Action Controls (Bottom Right) -->
+    <div class="fixed bottom-4 right-4 z-25 pointer-events-auto flex flex-col items-end gap-2">
+      <div class="flex items-center gap-2">
+        <button id="btn-evade" class="action-btn hud-glass border-amber-400/50 hover:bg-amber-500/20 text-amber-200 rounded-xl px-3 py-2 text-xs font-bold flex flex-col items-center min-w-[68px]">
+          <span>FLARE</span>
+          <span id="hud-flare-cd" class="text-[10px] font-hud text-amber-400">HAZIR</span>
+        </button>
+        <button id="btn-boost" class="action-btn hud-glass border-sky-400/50 hover:bg-sky-500/20 text-sky-200 rounded-xl px-3 py-2 text-xs font-bold flex flex-col items-center min-w-[68px]">
+          <span>TURBO</span>
+          <span class="text-[10px] font-hud text-sky-300">[E]</span>
+        </button>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button id="btn-missile" class="action-btn bg-gradient-to-br from-rose-600 to-red-700 hover:from-rose-500 hover:to-red-600 border-2 border-rose-300/60 text-white rounded-2xl w-16 h-16 sm:w-20 sm:h-20 font-bold shadow-[0_0_20px_rgba(225,29,72,0.45)] flex flex-col items-center justify-center">
+          <span class="text-xs sm:text-sm">FÜZE</span>
+          <span id="hud-missiles" class="font-hud text-sm sm:text-base text-amber-200">6</span>
+        </button>
+        <button id="btn-cannon" class="action-btn bg-gradient-to-br from-sky-500 to-blue-700 hover:from-sky-400 hover:to-blue-600 border-2 border-sky-200/70 text-white rounded-full w-20 h-20 sm:w-24 sm:h-24 font-bold shadow-[0_0_24px_rgba(14,165,233,0.5)] flex flex-col items-center justify-center">
+          <span class="text-sm sm:text-base">ATEŞ</span>
+          <span class="text-[10px] text-sky-100">20mm TOP</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Desktop Controls Hint -->
+    <div class="hidden lg:flex fixed bottom-3 left-1/2 -translate-x-1/2 hud-glass rounded-full px-4 py-1 text-[11px] text-slate-300 gap-3 pointer-events-none">
+      <span><b class="text-sky-300">WASD / Oklar:</b> Uçuş</span>
+      <span><b class="text-sky-300">Boşluk:</b> 20mm Top</span>
+      <span><b class="text-rose-300">F / Shift:</b> GÖKDOĞAN Füze</span>
+      <span><b class="text-amber-300">E:</b> Süperseyir</span>
+      <span><b class="text-emerald-300">Q:</b> Fıçı Tonosu + Flare</span>
+    </div>
+  </div>
+
+  <!-- START SCREEN MODAL -->
+  <div id="start-modal" class="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-sm">
+    <div class="hud-glass max-w-2xl w-full rounded-2xl p-5 sm:p-7 border border-sky-400/40 shadow-2xl max-h-[92vh] overflow-y-auto modal-scroll">
+      <div class="flex items-center justify-between gap-3 mb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-6 rounded bg-red-600 flex items-center justify-center shadow border border-red-400/50">
+            <span class="text-white text-xs font-bold">☾★</span>
+          </div>
+          <div>
+            <h1 class="font-hud text-xl sm:text-2xl font-extrabold tracking-wide text-white">KAAN: GÖK VATAN 3D</h1>
+            <p class="text-xs text-sky-300">5. Nesil Milli Muharip Uçak • Etkileşimli 3D Prototip</p>
+          </div>
+        </div>
+        <span class="text-[10px] font-hud px-2 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">WEBGL 3D</span>
+      </div>
+
+      <!-- Map Selection (All 7 Regions of Turkey) -->
+      <div class="mb-4">
+        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">1. Türkiye Harekat Bölgesi Seç (7 Bölge)</label>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5" id="map-selector">
+          <button data-map="istanbul" class="map-opt text-left p-2 rounded-xl border-2 border-sky-400 bg-sky-500/20 transition">
+            <div class="text-xs font-bold text-white">🌉 Marmara</div>
+            <div class="text-[10px] text-slate-300">İstanbul Boğazı</div>
+          </button>
+          <button data-map="karadeniz" class="map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition">
+            <div class="text-xs font-bold text-white">🌲 Karadeniz</div>
+            <div class="text-[10px] text-slate-300">Kaçkar & Yaylalar</div>
+          </button>
+          <button data-map="cappadocia" class="map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition">
+            <div class="text-xs font-bold text-white">🎈 İç Anadolu</div>
+            <div class="text-[10px] text-slate-300">Kapadokya</div>
+          </button>
+          <button data-map="mediterranean" class="map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition">
+            <div class="text-xs font-bold text-white">⚓ Akdeniz</div>
+            <div class="text-[10px] text-slate-300">Antalya & Toroslar</div>
+          </button>
+          <button data-map="aegean" class="map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition">
+            <div class="text-xs font-bold text-white">🏛️ Ege</div>
+            <div class="text-[10px] text-slate-300">İzmir & Adalar</div>
+          </button>
+          <button data-map="eastern" class="map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition">
+            <div class="text-xs font-bold text-white">🏔️ Doğu Anadolu</div>
+            <div class="text-[10px] text-slate-300">Ağrı Dağı & Van</div>
+          </button>
+          <button data-map="southeastern" class="map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition col-span-2 sm:col-span-2">
+            <div class="text-xs font-bold text-white">🗿 Güneydoğu Anadolu</div>
+            <div class="text-[10px] text-slate-300">Nemrut Dağı & Fırat Vadisi</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Graphics Quality Selection -->
+      <div class="mb-5">
+        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">2. Cihaz / Tablet Görüntü Optimizasyonu</label>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="start-gfx-selector">
+          <button data-gfx="low" class="gfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/60 text-center transition">
+            <div class="text-xs font-bold text-white">Düşük</div>
+            <div class="text-[10px] text-slate-400">Eski Mobil / Pil</div>
+          </button>
+          <button data-gfx="medium" class="gfx-opt p-2 rounded-xl border-2 border-sky-400 bg-sky-500/20 text-center transition">
+            <div class="text-xs font-bold text-white">Orta</div>
+            <div class="text-[10px] text-sky-200">Tablet Dengeli</div>
+          </button>
+          <button data-gfx="high" class="gfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/60 text-center transition">
+            <div class="text-xs font-bold text-white">Yüksek</div>
+            <div class="text-[10px] text-slate-400">Yeni Tablet / PC</div>
+          </button>
+          <button data-gfx="ultra" class="gfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/60 text-center transition">
+            <div class="text-xs font-bold text-white">Ultra</div>
+            <div class="text-[10px] text-slate-400">Maks. Detay</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-slate-900/70 rounded-xl p-3 mb-5 border border-slate-700/70 text-xs text-slate-300 space-y-1">
+        <div class="font-semibold text-sky-300">Kolay Kontroller (Otomatik Ufuk Dengeleme Aktif):</div>
+        <div>• <b>Dokunmatik / Tablet:</b> Sol alttaki joystick ile yön verin, sağdaki butonlarla 20mm Top, GÖKDOĞAN Füze, Turbo ve Flare kullanın.</div>
+        <div>• <b>Klavye:</b> <b>WASD / Oklar</b> yön, <b>Boşluk</b> top, <b>F / Shift</b> kilitli füze, <b>E</b> süperseyir, <b>Q</b> kaçınma manevrası.</div>
+      </div>
+
+      <button id="btn-start-game" class="w-full py-3.5 rounded-xl bg-gradient-to-r from-red-600 via-rose-600 to-red-700 hover:from-red-500 hover:to-rose-500 text-white font-hud font-bold text-base tracking-wider shadow-[0_0_25px_rgba(225,29,72,0.5)] transition">
+        🚀 GÖREVE BAŞLA (KALKIŞ)
+      </button>
+    </div>
+  </div>
+
+  <!-- HANGAR / UPGRADE MODAL -->
+  <div id="hangar-modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-md">
+    <div class="hud-glass max-w-2xl w-full rounded-2xl p-5 border border-amber-400/40 shadow-2xl max-h-[90vh] overflow-y-auto modal-scroll">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h2 class="font-hud text-lg sm:text-xl font-bold text-amber-300">🛠️ KAAN HANGAR & YÜKSELTME</h2>
+          <p class="text-xs text-slate-300">Görevlerden kazanılan Ar-Ge puanlarıyla uçağı geliştir</p>
+        </div>
+        <div class="flex items-center gap-3">
+          <div class="bg-emerald-500/20 border border-emerald-400/40 rounded-lg px-3 py-1 text-sm font-hud font-bold text-emerald-300">
+            AR-GE: <span id="hangar-credits">250</span>
+          </div>
+          <button id="btn-close-hangar" class="bg-slate-800 hover:bg-slate-700 text-white rounded-lg px-3 py-1.5 text-xs font-bold">DEVAM ET ✕</button>
+        </div>
+      </div>
+
+      <!-- Upgrade Grid -->
+      <div id="upgrade-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5"></div>
+
+      <!-- Camouflage Selector -->
+      <div class="border-t border-slate-700 pt-4">
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">Gövde Kaplaması & Türk Bayrağı Teması</div>
+        <div class="grid grid-cols-3 gap-2" id="livery-selector">
+          <button data-livery="stealth" class="livery-opt p-2.5 rounded-xl border-2 border-sky-400 bg-sky-500/20 text-center">
+            <div class="text-xs font-bold text-white">Hayalet Gri</div>
+            <div class="text-[10px] text-slate-300">5. Nesil RAM</div>
+          </button>
+          <button data-livery="soloturk" class="livery-opt p-2.5 rounded-xl border border-slate-600 bg-slate-900/70 text-center">
+            <div class="text-xs font-bold text-amber-300">SOLOTÜRK</div>
+            <div class="text-[10px] text-slate-300">Siyah & Altın</div>
+          </button>
+          <button data-livery="century" class="livery-opt p-2.5 rounded-xl border border-slate-600 bg-slate-900/70 text-center">
+            <div class="text-xs font-bold text-rose-300">100. Yıl Özel</div>
+            <div class="text-[10px] text-slate-300">Kırmızı & Beyaz</div>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS MODAL -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-md">
+    <div class="hud-glass max-w-md w-full rounded-2xl p-5 border border-sky-400/40 shadow-2xl">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="font-hud text-lg font-bold text-sky-300">⚙️ GÖRÜNTÜ & BÖLGE AYARLARI</h2>
+        <button id="btn-close-settings" class="bg-slate-800 hover:bg-slate-700 text-white rounded-lg px-3 py-1 text-xs font-bold">KAPAT ✕</button>
+      </div>
+
+      <div class="mb-4">
+        <div class="text-xs font-semibold text-slate-300 mb-2">Grafik Kalitesi (Anında Uygulanır)</div>
+        <div class="grid grid-cols-2 gap-2" id="modal-gfx-selector">
+          <button data-gfx="low" class="mgfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-xs font-bold">Düşük (Pil Dostu)</button>
+          <button data-gfx="medium" class="mgfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-xs font-bold">Orta (Tablet)</button>
+          <button data-gfx="high" class="mgfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-xs font-bold">Yüksek (60 FPS)</button>
+          <button data-gfx="ultra" class="mgfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-xs font-bold">Ultra (PC/Üst)</button>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <div class="text-xs font-semibold text-slate-300 mb-2">Harekat Bölgesini Değiştir (7 Bölge)</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5" id="modal-map-selector">
+          <button data-map="istanbul" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold">🌉 Marmara</button>
+          <button data-map="karadeniz" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold">🌲 Karadeniz</button>
+          <button data-map="cappadocia" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold">🎈 İç Anadolu</button>
+          <button data-map="mediterranean" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold">⚓ Akdeniz</button>
+          <button data-map="aegean" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold">🏛️ Ege</button>
+          <button data-map="eastern" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold">🏔️ Doğu Anadolu</button>
+          <button data-map="southeastern" class="mmap-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-[11px] font-bold col-span-2 sm:col-span-3">🗿 Güneydoğu Anadolu (Nemrut & Fırat)</button>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between bg-slate-900/70 rounded-xl p-3 mb-4 border border-slate-700">
+        <div>
+          <div class="text-xs font-bold text-white">Ters Dikey Kontrol (Simülasyon)</div>
+          <div class="text-[10px] text-slate-400">Yukarı çekince burun aşağı iner</div>
+        </div>
+        <input id="toggle-invert-y" type="checkbox" class="w-5 h-5 accent-sky-400 cursor-pointer" />
+      </div>
+
+      <button id="btn-restart-mission" class="w-full py-2.5 rounded-xl bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-bold">
+        🔄 Görevi Sıfırla ve Yeniden Başlat
+      </button>
+    </div>
+  </div>
+
+  <!-- GAME OVER MODAL -->
+  <div id="gameover-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+    <div class="hud-glass max-w-md w-full rounded-2xl p-6 text-center border border-rose-500/50 shadow-2xl">
+      <div class="text-4xl mb-2">💥</div>
+      <h2 class="font-hud text-2xl font-extrabold text-rose-400 mb-1">UÇAK HASAR ALDI</h2>
+      <p class="text-xs text-slate-300 mb-4">KAAN fırlatma koltuğu devreye girdi. Görev raporu aşağıda:</p>
+      <div class="grid grid-cols-3 gap-2 mb-5 bg-slate-900/70 rounded-xl p-3 border border-slate-700">
+        <div><div class="text-[10px] text-slate-400">DALGA</div><div id="go-wave" class="font-hud text-lg font-bold text-amber-400">1</div></div>
+        <div><div class="text-[10px] text-slate-400">İMHA</div><div id="go-kills" class="font-hud text-lg font-bold text-rose-400">0</div></div>
+        <div><div class="text-[10px] text-slate-400">AR-GE</div><div id="go-credits" class="font-hud text-lg font-bold text-emerald-400">0</div></div>
+      </div>
+      <button id="btn-retry" class="w-full py-3 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-hud font-bold text-sm">
+        ✈️ YENİDEN KALKIŞ YAP
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // 1. STATE & CONFIGURATION
+      // ============================================================
+      const GFX_PROFILES = {
+        low:    { label: 'DÜŞÜK',  pixelRatio: 0.75, shadows: false, clouds: 14, fogFar: 2200, particles: 0.5 },
+        medium: { label: 'ORTA',   pixelRatio: 1.0,  shadows: false, clouds: 26, fogFar: 3200, particles: 0.8 },
+        high:   { label: 'YÜKSEK', pixelRatio: 1.4,  shadows: true,  clouds: 40, fogFar: 4200, particles: 1.0 },
+        ultra:  { label: 'ULTRA',  pixelRatio: 2.0,  shadows: true,  clouds: 56, fogFar: 5200, particles: 1.3 }
+      };
+
+      const MAP_META = {
+        istanbul:      { name: 'MARMARA / İSTANBUL', sky: 0x5fa8e8, fog: 0x8ec5f2, water: 0x0b4c7a, ground: 0x2d5a3c, hasSea: true },
+        karadeniz:     { name: 'KARADENİZ / KAÇKAR', sky: 0x7da2b8, fog: 0xb7cddb, water: 0x0c3b52, ground: 0x1b5e35, hasSea: true },
+        cappadocia:    { name: 'İÇ ANADOLU / KAPADOKYA', sky: 0xd99b66, fog: 0xe6b88a, water: 0x4b7078, ground: 0xc28a5b, hasSea: false },
+        mediterranean: { name: 'AKDENİZ / ANTALYA', sky: 0x3b9ae1, fog: 0x7ac3f5, water: 0x066899, ground: 0x7a8a52, hasSea: true },
+        aegean:        { name: 'EGE / İZMİR', sky: 0x4fb3e8, fog: 0x9cd8f7, water: 0x0a7ea4, ground: 0x8d9b5c, hasSea: true },
+        eastern:       { name: 'DOĞU ANADOLU / AĞRI', sky: 0x6ea4d6, fog: 0xcfe2f3, water: 0x115e8a, ground: 0x8a959e, hasSea: true },
+        southeastern:  { name: 'GÜNEYDOĞU / NEMRUT', sky: 0xe09658, fog: 0xf0be8e, water: 0x1c6980, ground: 0xb88655, hasSea: true }
+      };
+
+      const UPGRADE_DEFS = [
+        { id: 'engine',  name: 'Motor & Süperseyir', desc: 'Maksimum hızı ve turbo süresini artırır', max: 4, baseCost: 120 },
+        { id: 'radar',   name: 'AESA Radar & Kilit', desc: 'Hedef kilitleme menzili ve füze dolum hızı', max: 4, baseCost: 130 },
+        { id: 'weapons', name: 'GÖKDOĞAN / SOM-J',  desc: 'Füze kapasitesi ve mühimmat hasarını artırır', max: 4, baseCost: 150 },
+        { id: 'armor',   name: 'Stealth Gövde & Zırh', desc: 'Gövde dayanıklılığı ve hızlı flare dolumu', max: 4, baseCost: 120 }
+      ];
+
+      const state = {
+        running: false,
+        paused: false,
+        gameOver: false,
+        map: 'istanbul',
+        gfx: 'medium',
+        livery: 'stealth',
+        invertY: false,
+        muted: false,
+        wave: 1,
+        kills: 0,
+        credits: 250,
+        upgrades: { engine: 1, radar: 1, weapons: 1, armor: 1 },
+        hp: 100,
+        maxHp: 100,
+        boost: 100,
+        missiles: 6,
+        maxMissiles: 6,
+        missileReloadTimer: 0,
+        flareCooldown: 0,
+        barrelRollTimer: 0,
+        cannonCooldown: 0,
+        lockedTarget: null,
+        lockProgress: 0,
+        incomingWarning: 0
+      };
+
+      // Input state
+      const keys = {};
+      const joy = { active: false, x: 0, y: 0, id: null };
+      let btnFireHeld = false;
+      let btnBoostHeld = false;
+
+      // ============================================================
+      // 2. WEB AUDIO SYNTHESIZER (NO EXTERNAL FILES)
+      // ============================================================
+      let audioCtx = null;
+      let engineGain = null;
+      let engineOsc = null;
+      let lastLockBeep = 0;
+
+      function initAudio() {
+        if (audioCtx) {
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          return;
+        }
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AC();
+          // Subtle jet turbine hum
+          engineOsc = audioCtx.createOscillator();
+          const filter = audioCtx.createBiquadFilter();
+          engineGain = audioCtx.createGain();
+          engineOsc.type = 'sawtooth';
+          engineOsc.frequency.value = 68;
+          filter.type = 'lowpass';
+          filter.frequency.value = 210;
+          engineGain.gain.value = state.muted ? 0 : 0.04;
+          engineOsc.connect(filter);
+          filter.connect(engineGain);
+          engineGain.connect(audioCtx.destination);
+          engineOsc.start();
+        } catch (e) {}
+      }
+
+      function playSound(type) {
+        if (state.muted || !audioCtx) return;
+        try {
+          const now = audioCtx.currentTime;
+          if (type === 'cannon') {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(190, now);
+            osc.frequency.exponentialRampToValueAtTime(55, now + 0.06);
+            g.gain.setValueAtTime(0.09, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+            osc.connect(g); g.connect(audioCtx.destination);
+            osc.start(now); osc.stop(now + 0.07);
+          } else if (type === 'missile') {
+            const bufferSize = audioCtx.sampleRate * 0.35;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.45));
+            const src = audioCtx.createBufferSource();
+            src.buffer = buffer;
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(1100, now);
+            filter.frequency.exponentialRampToValueAtTime(320, now + 0.35);
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime(0.18, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+            src.connect(filter); filter.connect(g); g.connect(audioCtx.destination);
+            src.start(now);
+          } else if (type === 'explosion') {
+            const bufferSize = audioCtx.sampleRate * 0.55;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+            const src = audioCtx.createBufferSource();
+            src.buffer = buffer;
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(360, now);
+            filter.frequency.exponentialRampToValueAtTime(60, now + 0.5);
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime(0.28, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+            src.connect(filter); filter.connect(g); g.connect(audioCtx.destination);
+            src.start(now);
+          } else if (type === 'lock') {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1320, now);
+            g.gain.setValueAtTime(0.05, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+            osc.connect(g); g.connect(audioCtx.destination);
+            osc.start(now); osc.stop(now + 0.085);
+          } else if (type === 'flare') {
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(640, now);
+            osc.frequency.exponentialRampToValueAtTime(180, now + 0.22);
+            g.gain.setValueAtTime(0.11, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+            osc.connect(g); g.connect(audioCtx.destination);
+            osc.start(now); osc.stop(now + 0.25);
+          }
+        } catch (e) {}
+      }
+
+      // ============================================================
+      // 3. THREE.JS SCENE SETUP & PROCEDURAL TEXTURES
+      // ============================================================
+      let scene, camera, renderer, dirLight, hemiLight;
+      let kaanGroup, kaanVisual, afterburnerL, afterburnerR;
+      let kaanMaterials = {};
+      let envGroup = null;
+      let cloudGroup = null;
+
+      // Dynamic entities
+      const enemies = [];
+      const projectiles = [];
+      const enemyProjectiles = [];
+      const particles = [];
+
+      // Aircraft kinematics
+      const ship = {
+        pos: new THREE.Vector3(0, 260, 700),
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        speed: 145,
+        rollVisualOffset: 0
+      };
+
+      function createTurkishFlagTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 170;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#E30A17';
+        ctx.fillRect(0, 0, 256, 170);
+        // White crescent
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(96, 85, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#E30A17';
+        ctx.beginPath();
+        ctx.arc(107, 85, 34, 0, Math.PI * 2);
+        ctx.fill();
+        // 5-point star
+        ctx.fillStyle = '#FFFFFF';
+        ctx.save();
+        ctx.translate(154, 85);
+        ctx.rotate(-Math.PI / 2);
+        ctx.beginPath();
+        for (let i = 0; i < 5; i++) {
+          const a1 = (i * 2 * Math.PI) / 5;
+          const a2 = a1 + Math.PI / 5;
+          ctx.lineTo(Math.cos(a1) * 18, Math.sin(a1) * 18);
+          ctx.lineTo(Math.cos(a2) * 7.5, Math.sin(a2) * 7.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function createRoundelTexture() {
+        const c = document.createElement('canvas');
+        c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.clearRect(0, 0, 128, 128);
+        ctx.fillStyle = '#E30A17';
+        ctx.beginPath(); ctx.arc(64, 64, 58, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath(); ctx.arc(64, 64, 38, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#E30A17';
+        ctx.beginPath(); ctx.arc(64, 64, 20, 0, Math.PI * 2); ctx.fill();
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      function buildKaanAircraft() {
+        kaanGroup = new THREE.Group();
+        kaanVisual = new THREE.Group();
+        kaanGroup.add(kaanVisual);
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.55, roughness: 0.35 });
+        const accentMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.5, roughness: 0.3 });
+        const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.92, roughness: 0.08, emissive: 0x0c4a6e, emissiveIntensity: 0.35 });
+        const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.25 });
+
+        kaanMaterials = { bodyMat, accentMat, trimMat };
+
+        // Forward stealth nose cone (chined)
+        const noseGeo = new THREE.ConeGeometry(1.15, 6.2, 4);
+        noseGeo.rotateX(-Math.PI / 2);
+        noseGeo.rotateZ(Math.PI / 4);
+        const nose = new THREE.Mesh(noseGeo, accentMat);
+        nose.scale.set(1.25, 0.58, 1);
+        nose.position.set(0, 0, -6.9);
+        nose.castShadow = true;
+        kaanVisual.add(nose);
+
+        // Main fuselage
+        const fuseGeo = new THREE.BoxGeometry(2.6, 1.05, 8.6);
+        const fuse = new THREE.Mesh(fuseGeo, bodyMat);
+        fuse.position.set(0, 0, -0.2);
+        fuse.castShadow = true;
+        kaanVisual.add(fuse);
+
+        // Side stealth chines / intakes
+        [-1, 1].forEach(side => {
+          const intake = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 6.5), accentMat);
+          intake.position.set(side * 1.55, -0.08, -0.6);
+          intake.castShadow = true;
+          kaanVisual.add(intake);
+        });
+
+        // Bubble Canopy
+        const canopyGeo = new THREE.SphereGeometry(0.92, 16, 12);
+        const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+        canopy.scale.set(0.82, 0.62, 2.35);
+        canopy.position.set(0, 0.62, -2.9);
+        kaanVisual.add(canopy);
+
+        // Trapezoidal Stealth Main Wings (custom BufferGeometry or scaled boxes)
+        const wingShape = new THREE.Shape();
+        wingShape.moveTo(1.2, 2.2);
+        wingShape.lineTo(7.4, -0.6);
+        wingShape.lineTo(7.4, -2.3);
+        wingShape.lineTo(1.2, -3.1);
+        wingShape.closePath();
+
+        const wingExtrude = new THREE.ExtrudeGeometry(wingShape, { depth: 0.16, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 1 });
+        wingExtrude.rotateX(Math.PI / 2);
+
+        const rightWing = new THREE.Mesh(wingExtrude, bodyMat);
+        rightWing.position.set(0, 0.05, 0.2);
+        rightWing.castShadow = true;
+        kaanVisual.add(rightWing);
+
+        const leftWing = rightWing.clone();
+        leftWing.scale.x = -1;
+        kaanVisual.add(leftWing);
+
+        // Turkish Air Force Roundels on wings
+        const roundelTex = createRoundelTexture();
+        const roundelMat = new THREE.MeshBasicMaterial({ map: roundelTex, transparent: true });
+        [-4.5, 4.5].forEach(x => {
+          const disc = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), roundelMat);
+          disc.rotation.x = -Math.PI / 2;
+          disc.position.set(x, 0.19, 1.0);
+          kaanVisual.add(disc);
+        });
+
+        // Horizontal tail stabilizers
+        const tailWingShape = new THREE.Shape();
+        tailWingShape.moveTo(1.0, 0.8);
+        tailWingShape.lineTo(4.0, -0.8);
+        tailWingShape.lineTo(3.7, -1.7);
+        tailWingShape.lineTo(1.0, -1.5);
+        tailWingShape.closePath();
+        const tailWingGeo = new THREE.ExtrudeGeometry(tailWingShape, { depth: 0.12, bevelEnabled: false });
+        tailWingGeo.rotateX(Math.PI / 2);
+
+        const rTail = new THREE.Mesh(tailWingGeo, trimMat);
+        rTail.position.set(0, 0, 4.6);
+        kaanVisual.add(rTail);
+        const lTail = rTail.clone();
+        lTail.scale.x = -1;
+        kaanVisual.add(lTail);
+
+        // Twin Canted Vertical Stabilizers with TURKISH FLAG!
+        const flagTex = createTurkishFlagTexture();
+        const flagMat = new THREE.MeshBasicMaterial({ map: flagTex, side: THREE.DoubleSide });
+
+        [-1, 1].forEach(side => {
+          const vTailGroup = new THREE.Group();
+          const fin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.3, 2.5), accentMat);
+          fin.position.set(0, 1.1, 0);
+          fin.castShadow = true;
+          vTailGroup.add(fin);
+
+          // Flag decal on both outer and inner faces
+          const flagOuter = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.12), flagMat);
+          flagOuter.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+          flagOuter.position.set(side * 0.09, 1.25, 0.1);
+          vTailGroup.add(flagOuter);
+
+          const flagInner = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.12), flagMat);
+          flagInner.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
+          flagInner.position.set(-side * 0.09, 1.25, 0.1);
+          vTailGroup.add(flagInner);
+
+          vTailGroup.position.set(side * 1.45, 0.35, 3.6);
+          vTailGroup.rotation.z = -side * 0.36; // Classic 5th-gen canted V-tail
+          kaanVisual.add(vTailGroup);
+        });
+
+        // Twin Exhaust Nozzles & Afterburners
+        const abMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+        const abGeo = new THREE.ConeGeometry(0.46, 3.6, 10);
+        abGeo.rotateX(Math.PI / 2);
+
+        [-0.85, 0.85].forEach((x, idx) => {
+          const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, 1.3, 10), nozzleMat);
+          nozzle.rotation.x = Math.PI / 2;
+          nozzle.position.set(x, -0.02, 4.4);
+          kaanVisual.add(nozzle);
+
+          const ab = new THREE.Mesh(abGeo, abMat.clone());
+          ab.position.set(x, -0.02, 6.4);
+          kaanVisual.add(ab);
+          if (idx === 0) afterburnerL = ab; else afterburnerR = ab;
+        });
+
+        scene.add(kaanGroup);
+        applyLivery(state.livery);
+      }
+
+      function applyLivery(livery) {
+        state.livery = livery;
+        if (!kaanMaterials.bodyMat) return;
+        if (livery === 'stealth') {
+          kaanMaterials.bodyMat.color.setHex(0x64748b);
+          kaanMaterials.accentMat.color.setHex(0x334155);
+          kaanMaterials.trimMat.color.setHex(0x94a3b8);
+        } else if (livery === 'soloturk') {
+          kaanMaterials.bodyMat.color.setHex(0x111827);
+          kaanMaterials.accentMat.color.setHex(0xd97706);
+          kaanMaterials.trimMat.color.setHex(0xfbbf24);
+        } else if (livery === 'century') {
+          kaanMaterials.bodyMat.color.setHex(0xe2e8f0);
+          kaanMaterials.accentMat.color.setHex(0xdc2626);
+          kaanMaterials.trimMat.color.setHex(0xb91c1c);
+        }
+        document.querySelectorAll('.livery-opt').forEach(btn => {
+          const active = btn.dataset.livery === livery;
+          btn.className = active
+            ? 'livery-opt p-2.5 rounded-xl border-2 border-sky-400 bg-sky-500/20 text-center'
+            : 'livery-opt p-2.5 rounded-xl border border-slate-600 bg-slate-900/70 text-center';
+        });
+      }
+
+      // ============================================================
+      // 4. TURKISH LANDMARK ENVIRONMENTS
+      // ============================================================
+      function buildEnvironment(mapKey) {
+        state.map = mapKey;
+        const meta = MAP_META[mapKey];
+        if (envGroup) {
+          scene.remove(envGroup);
+        }
+        envGroup = new THREE.Group();
+
+        scene.background = new THREE.Color(meta.sky);
+        const prof = GFX_PROFILES[state.gfx];
+        scene.fog = new THREE.Fog(meta.fog, 450, prof.fogFar);
+
+        document.getElementById('hud-map-badge').textContent = meta.name;
+
+        // Sea / Base Plane
+        const waterGeo = new THREE.PlaneGeometry(14000, 14000);
+        const waterMat = new THREE.MeshStandardMaterial({
+          color: meta.water,
+          metalness: 0.45,
+          roughness: 0.25
+        });
+        const water = new THREE.Mesh(waterGeo, waterMat);
+        water.rotation.x = -Math.PI / 2;
+        water.position.y = 0;
+        water.receiveShadow = true;
+        envGroup.add(water);
+
+        if (mapKey === 'istanbul') {
+          buildIstanbulLandmarks(envGroup, meta.ground);
+        } else if (mapKey === 'karadeniz') {
+          buildKaradenizLandmarks(envGroup, meta.ground);
+        } else if (mapKey === 'cappadocia') {
+          buildCappadociaLandmarks(envGroup, meta.ground);
+        } else if (mapKey === 'mediterranean') {
+          buildMediterraneanLandmarks(envGroup, meta.ground);
+        } else if (mapKey === 'aegean') {
+          buildAegeanLandmarks(envGroup, meta.ground);
+        } else if (mapKey === 'eastern') {
+          buildEasternLandmarks(envGroup, meta.ground);
+        } else {
+          buildSoutheasternLandmarks(envGroup, meta.ground);
+        }
+
+        scene.add(envGroup);
+        rebuildClouds();
+      }
+
+      function buildIstanbulLandmarks(group, groundColor) {
+        const landMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.88 });
+        const cityMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6 });
+
+        // European & Anatolian Shores flanking the Bosphorus Strait
+        [-1, 1].forEach(side => {
+          const shore = new THREE.Mesh(new THREE.BoxGeometry(3600, 48, 11000), landMat);
+          shore.position.set(side * 2280, 18, 0);
+          shore.receiveShadow = true;
+          group.add(shore);
+
+          // Rolling hills
+          for (let i = 0; i < 16; i++) {
+            const h = 70 + (i % 5) * 35;
+            const hill = new THREE.Mesh(new THREE.ConeGeometry(280 + (i % 3) * 90, h, 7), landMat);
+            hill.position.set(side * (920 + (i % 4) * 380), h / 2 + 25, -4000 + i * 520);
+            group.add(hill);
+          }
+
+          // City blocks along the Bosphorus
+          for (let i = 0; i < 38; i++) {
+            const bh = 22 + ((i * 19) % 55);
+            const b = new THREE.Mesh(new THREE.BoxGeometry(36, bh, 36), i % 4 === 0 ? roofMat : cityMat);
+            b.position.set(side * (560 + (i % 5) * 70), 42 + bh / 2, -2600 + i * 140);
+            group.add(b);
+          }
+        });
+
+        // 15 Temmuz Şehitler Köprüsü (Bosphorus Suspension Bridge)
+        const bridgeGroup = new THREE.Group();
+        const towerMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.4, roughness: 0.4 });
+        const deckMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+        const cableMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+
+        // Bridge Road Deck
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(1060, 8, 34), deckMat);
+        deck.position.set(0, 72, 0);
+        bridgeGroup.add(deck);
+
+        // Twin Bridge Towers
+        [-360, 360].forEach(x => {
+          [-14, 14].forEach(z => {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(12, 185, 12), towerMat);
+            leg.position.set(x, 92, z);
+            bridgeGroup.add(leg);
+          });
+          // Crossbeams
+          [115, 155, 180].forEach(y => {
+            const beam = new THREE.Mesh(new THREE.BoxGeometry(10, 7, 36), towerMat);
+            beam.position.set(x, y, 0);
+            bridgeGroup.add(beam);
+          });
+        });
+
+        // Main Suspension Cables (parabolic segments)
+        [-14, 14].forEach(z => {
+          for (let i = -10; i < 10; i++) {
+            const x1 = i * 36;
+            const x2 = (i + 1) * 36;
+            const y1 = 80 + (x1 * x1) / 1296;
+            const y2 = 80 + (x2 * x2) / 1296;
+            const dx = x2 - x1, dy = y2 - y1;
+            const len = Math.hypot(dx, dy);
+            const seg = new THREE.Mesh(new THREE.BoxGeometry(len, 2.5, 2.5), cableMat);
+            seg.position.set((x1 + x2) / 2, (y1 + y2) / 2, z);
+            seg.rotation.z = Math.atan2(dy, dx);
+            bridgeGroup.add(seg);
+          }
+        });
+        bridgeGroup.position.set(0, 0, -250);
+        group.add(bridgeGroup);
+
+        // Galata-inspired landmark tower on European hill
+        const galata = new THREE.Group();
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 95, 12), new THREE.MeshStandardMaterial({ color: 0xd6cfc2 }));
+        cyl.position.y = 90;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(18, 32, 12), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+        cone.position.y = 152;
+        galata.add(cyl, cone);
+        galata.position.set(-640, 0, 520);
+        group.add(galata);
+      }
+
+      function buildCappadociaLandmarks(group, groundColor) {
+        const desertMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.92 });
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0xd6a679, roughness: 0.88 });
+        const capMat = new THREE.MeshStandardMaterial({ color: 0x7c4d32, roughness: 0.85 });
+
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(14000, 14000), desertMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = 2;
+        group.add(floor);
+
+        // Procedural Fairy Chimneys (Peri Bacaları)
+        for (let i = 0; i < 65; i++) {
+          const angle = i * 2.399;
+          const dist = 320 + (i * 55) % 2400;
+          const x = Math.cos(angle) * dist;
+          const z = Math.sin(angle) * dist;
+          const h = 45 + (i % 6) * 24;
+          const r = 14 + (i % 4) * 8;
+
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), rockMat);
+          spire.position.set(x, h / 2, z);
+          group.add(spire);
+
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(r * 0.55, 7, 6), capMat);
+          cap.scale.y = 0.6;
+          cap.position.set(x, h + 2, z);
+          group.add(cap);
+        }
+
+        // Mesas / Canyons
+        for (let i = 0; i < 14; i++) {
+          const x = (i % 2 === 0 ? -1 : 1) * (1100 + (i % 3) * 450);
+          const z = -2600 + i * 400;
+          const mesa = new THREE.Mesh(new THREE.CylinderGeometry(210, 290, 150, 8), capMat);
+          mesa.position.set(x, 75, z);
+          group.add(mesa);
+        }
+
+        // Colorful Hot Air Balloons
+        const balloonColors = [0xe11d48, 0xf59e0b, 0x0ea5e9, 0x10b981, 0xf43f5e];
+        for (let i = 0; i < 18; i++) {
+          const bGroup = new THREE.Group();
+          const bMat = new THREE.MeshStandardMaterial({ color: balloonColors[i % balloonColors.length], roughness: 0.5 });
+          const env = new THREE.Mesh(new THREE.SphereGeometry(18, 12, 10), bMat);
+          env.scale.y = 1.25;
+          const basket = new THREE.Mesh(new THREE.BoxGeometry(6, 6, 6), capMat);
+          basket.position.y = -26;
+          bGroup.add(env, basket);
+          bGroup.position.set(-1400 + (i * 190) % 2800, 160 + (i % 4) * 55, -1800 + (i * 230) % 3400);
+          group.add(bGroup);
+        }
+      }
+
+      function buildMediterraneanLandmarks(group, groundColor) {
+        const coastMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.85 });
+        const mtnMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.9 });
+        const snowMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.7 });
+
+        // Taurus Mountain Coastline on the North side
+        const coast = new THREE.Mesh(new THREE.BoxGeometry(10000, 45, 2200), coastMat);
+        coast.position.set(0, 18, -2800);
+        group.add(coast);
+
+        for (let i = 0; i < 18; i++) {
+          const h = 240 + (i % 5) * 90;
+          const m = new THREE.Mesh(new THREE.ConeGeometry(340, h, 7), mtnMat);
+          m.position.set(-3400 + i * 400, h / 2 + 20, -2400 - (i % 3) * 320);
+          group.add(m);
+          if (h > 340) {
+            const cap = new THREE.Mesh(new THREE.ConeGeometry(110, 90, 7), snowMat);
+            cap.position.set(m.position.x, h - 22, m.position.z);
+            group.add(cap);
+          }
+        }
+
+        // Scenic Islands in the Mediterranean
+        for (let i = 0; i < 7; i++) {
+          const isl = new THREE.Mesh(new THREE.CylinderGeometry(90 + i * 16, 150 + i * 20, 42, 8), coastMat);
+          isl.position.set(-1600 + i * 540, 16, -400 + (i % 3) * 700);
+          group.add(isl);
+        }
+      }
+
+      function buildKaradenizLandmarks(group, groundColor) {
+        const lushMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.9 });
+        const teaMat = new THREE.MeshStandardMaterial({ color: 0x2f8545, roughness: 0.85 });
+        const pineMat = new THREE.MeshStandardMaterial({ color: 0x144528, roughness: 0.92 });
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0x52606d, roughness: 0.88 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 });
+
+        // Lush Black Sea Coastline (South) facing Black Sea (North)
+        const coast = new THREE.Mesh(new THREE.BoxGeometry(10000, 40, 3800), lushMat);
+        coast.position.set(0, 16, 1400);
+        group.add(coast);
+
+        // Steep emerald Kaçkar mountains & tea terraces
+        for (let i = 0; i < 24; i++) {
+          const x = -3400 + i * 300;
+          const z = 520 + (i % 4) * 460;
+          const h = 210 + (i % 5) * 95;
+          const mtn = new THREE.Mesh(new THREE.ConeGeometry(300 + (i % 3) * 70, h, 7), i % 2 === 0 ? lushMat : teaMat);
+          mtn.position.set(x, h / 2 + 15, z);
+          group.add(mtn);
+
+          // Stepped green tea plantation terraces
+          const terrace = new THREE.Mesh(new THREE.CylinderGeometry(160, 220, 35, 8), teaMat);
+          terrace.position.set(x + 90, 42, z - 240);
+          group.add(terrace);
+        }
+
+        // Dense Black Sea pine forests & wooden highland yayla houses
+        for (let i = 0; i < 36; i++) {
+          const tx = -2200 + (i * 135) % 4400;
+          const tz = 180 + (i % 5) * 260;
+          const tree = new THREE.Mesh(new THREE.ConeGeometry(18, 52, 6), pineMat);
+          tree.position.set(tx, 58, tz);
+          group.add(tree);
+          if (i % 4 === 0) {
+            const house = new THREE.Mesh(new THREE.BoxGeometry(24, 14, 18), roofMat);
+            house.position.set(tx + 34, 46, tz);
+            group.add(house);
+          }
+        }
+
+        // Cliffside Sumela-inspired monastery landmark
+        const cliff = new THREE.Mesh(new THREE.BoxGeometry(220, 260, 140), rockMat);
+        cliff.position.set(-420, 130, 880);
+        const monastery = new THREE.Mesh(new THREE.BoxGeometry(95, 42, 32), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
+        monastery.position.set(-420, 175, 800);
+        group.add(cliff, monastery);
+      }
+
+      function buildAegeanLandmarks(group, groundColor) {
+        const oliveMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.86 });
+        const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55 });
+        const villaMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+
+        // Indented Aegean peninsula coastline
+        const mainland = new THREE.Mesh(new THREE.BoxGeometry(3400, 36, 9000), oliveMat);
+        mainland.position.set(2100, 14, 0);
+        group.add(mainland);
+
+        // Scattered Aegean islands & bays
+        for (let i = 0; i < 16; i++) {
+          const r = 95 + (i % 4) * 65;
+          const h = 38 + (i % 3) * 30;
+          const isl = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.65, r, h, 9), oliveMat);
+          isl.position.set(-1800 + (i % 4) * 720, h / 2 - 4, -2200 + Math.floor(i / 4) * 1250);
+          group.add(isl);
+
+          // White coastal houses
+          const villa = new THREE.Mesh(new THREE.BoxGeometry(28, 16, 28), villaMat);
+          villa.position.set(isl.position.x, h + 4, isl.position.z);
+          group.add(villa);
+        }
+
+        // Ephesus-inspired ancient marble columns on coastal hill
+        const acropolis = new THREE.Group();
+        const base = new THREE.Mesh(new THREE.BoxGeometry(160, 14, 90), marbleMat);
+        base.position.y = 42;
+        acropolis.add(base);
+        for (let c = -3; c <= 3; c++) {
+          const col = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5, 44, 8), marbleMat);
+          col.position.set(c * 20, 70, -32);
+          acropolis.add(col);
+        }
+        acropolis.position.set(780, 0, -280);
+        group.add(acropolis);
+      }
+
+      function buildEasternLandmarks(group, groundColor) {
+        const plateauMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.9 });
+        const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88 });
+        const snowMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+
+        // High-altitude Eastern Anatolian plateau flanking Lake Van
+        [-1, 1].forEach(side => {
+          const p = new THREE.Mesh(new THREE.BoxGeometry(3800, 52, 11000), plateauMat);
+          p.position.set(side * 2500, 22, 0);
+          group.add(p);
+        });
+
+        // Iconic Mount Ararat (Büyük & Küçük Ağrı Dağı)
+        const bigArarat = new THREE.Mesh(new THREE.ConeGeometry(920, 720, 10), rockMat);
+        bigArarat.position.set(-900, 360, -1450);
+        const bigSnow = new THREE.Mesh(new THREE.ConeGeometry(420, 310, 10), snowMat);
+        bigSnow.position.set(-900, 570, -1450);
+
+        const smallArarat = new THREE.Mesh(new THREE.ConeGeometry(540, 480, 9), rockMat);
+        smallArarat.position.set(220, 240, -1650);
+        const smallSnow = new THREE.Mesh(new THREE.ConeGeometry(210, 175, 9), snowMat);
+        smallSnow.position.set(220, 395, -1650);
+        group.add(bigArarat, bigSnow, smallArarat, smallSnow);
+
+        // Surrounding snowy peaks
+        for (let i = 0; i < 14; i++) {
+          const h = 220 + (i % 4) * 80;
+          const x = (i % 2 === 0 ? -1 : 1) * (1200 + (i % 3) * 420);
+          const z = -2200 + i * 380;
+          const pk = new THREE.Mesh(new THREE.ConeGeometry(280, h, 7), rockMat);
+          pk.position.set(x, h / 2 + 20, z);
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(115, h * 0.42, 7), snowMat);
+          cap.position.set(x, h * 0.8 + 18, z);
+          group.add(pk, cap);
+        }
+      }
+
+      function buildSoutheasternLandmarks(group, groundColor) {
+        const steppeMat = new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.92 });
+        const stoneMat = new THREE.MeshStandardMaterial({ color: 0xa87c52, roughness: 0.88 });
+        const statueMat = new THREE.MeshStandardMaterial({ color: 0xd6bfa2, roughness: 0.82 });
+        const damMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 });
+
+        // Euphrates Valley plateaus flanking Atatürk Dam reservoir
+        [-1, 1].forEach(side => {
+          const bank = new THREE.Mesh(new THREE.BoxGeometry(3600, 48, 11000), steppeMat);
+          bank.position.set(side * 2350, 20, 0);
+          group.add(bank);
+        });
+
+        // Atatürk Dam wall across the valley
+        const dam = new THREE.Mesh(new THREE.BoxGeometry(1150, 88, 65), damMat);
+        dam.position.set(0, 44, -450);
+        group.add(dam);
+
+        // Mount Nemrut stepped pyramid tumulus & colossal stone heads silhouette
+        const nemrut = new THREE.Group();
+        const tumulus = new THREE.Mesh(new THREE.ConeGeometry(460, 320, 8), stoneMat);
+        tumulus.position.y = 160;
+        nemrut.add(tumulus);
+        for (let i = -2; i <= 2; i++) {
+          const statue = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 46, 7), statueMat);
+          statue.position.set(i * 42, 130, 240);
+          nemrut.add(statue);
+        }
+        nemrut.position.set(-1050, 20, -1100);
+        group.add(nemrut);
+
+        // Mesas along the Euphrates
+        for (let i = 0; i < 12; i++) {
+          const m = new THREE.Mesh(new THREE.CylinderGeometry(180, 250, 120, 7), stoneMat);
+          m.position.set((i % 2 === 0 ? -1 : 1) * (1150 + (i % 3) * 380), 60, -2400 + i * 440);
+          group.add(m);
+        }
+      }
+
+      function rebuildClouds() {
+        if (cloudGroup) scene.remove(cloudGroup);
+        cloudGroup = new THREE.Group();
+        const count = GFX_PROFILES[state.gfx].clouds;
+        const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.78 });
+
+        for (let i = 0; i < count; i++) {
+          const cluster = new THREE.Group();
+          const puffs = state.gfx === 'low' ? 2 : 4;
+          for (let p = 0; p < puffs; p++) {
+            const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(34 + p * 12, 0), cloudMat);
+            puff.position.set((p - 1.5) * 28, (p % 2) * 10, (p % 3) * 14);
+            puff.scale.set(1.5, 0.55, 1.1);
+            cluster.add(puff);
+          }
+          const a = (i / count) * Math.PI * 2;
+          const r = 450 + (i * 197) % 2800;
+          cluster.position.set(Math.cos(a) * r, 420 + (i % 5) * 85, Math.sin(a) * r);
+          cloudGroup.add(cluster);
+        }
+        scene.add(cloudGroup);
+      }
+
+      // ============================================================
+      // 5. ENEMY FACTIONS (FICTIONAL HOSTILE AIR & NAVAL UNITS)
+      // ============================================================
+      function createEnemyMesh(type) {
+        const g = new THREE.Group();
+        if (type === 'jet') {
+          const bodyMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, metalness: 0.5, roughness: 0.4 });
+          const wingMat = new THREE.MeshStandardMaterial({ color: 0x450a0a, metalness: 0.4, roughness: 0.5 });
+          const fuse = new THREE.Mesh(new THREE.ConeGeometry(1.3, 10, 6), bodyMat);
+          fuse.rotation.x = -Math.PI / 2;
+          const wings = new THREE.Mesh(new THREE.BoxGeometry(11, 0.25, 3.2), wingMat);
+          wings.position.z = 1.0;
+          const tail = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.2, 2.0), wingMat);
+          tail.position.set(0, 1.1, 3.6);
+          const glow = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+          glow.position.z = 5.1;
+          g.add(fuse, wings, tail, glow);
+        } else {
+          // Hostile Naval Frigate / Radar Base
+          const hullMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.4, roughness: 0.6 });
+          const redAccent = new THREE.MeshStandardMaterial({ color: 0xdc2626 });
+          const hull = new THREE.Mesh(new THREE.BoxGeometry(16, 10, 62), hullMat);
+          hull.position.y = 5;
+          const bridge = new THREE.Mesh(new THREE.BoxGeometry(10, 14, 18), hullMat);
+          bridge.position.set(0, 16, -6);
+          const radar = new THREE.Mesh(new THREE.BoxGeometry(12, 2, 3), redAccent);
+          radar.position.set(0, 26, -6);
+          g.add(hull, bridge, radar);
+        }
+        return g;
+      }
+
+      function spawnWave(waveNum) {
+        enemies.forEach(e => scene.remove(e.mesh));
+        enemies.length = 0;
+
+        const jetCount = 3 + Math.min(waveNum + 1, 6);
+        const shipCount = state.map === 'cappadocia' ? 0 : Math.min(1 + Math.floor(waveNum / 2), 3);
+
+        for (let i = 0; i < jetCount; i++) {
+          const mesh = createEnemyMesh('jet');
+          const angle = (i / jetCount) * Math.PI * 2;
+          const dist = 750 + Math.random() * 650;
+          mesh.position.set(
+            ship.pos.x + Math.cos(angle) * dist,
+            190 + Math.random() * 260,
+            ship.pos.z + Math.sin(angle) * dist - 400
+          );
+          scene.add(mesh);
+          enemies.push({
+            type: 'jet',
+            name: 'KIZIL FİLO AVCI',
+            mesh,
+            hp: 45 + waveNum * 12,
+            maxHp: 45 + waveNum * 12,
+            speed: 78 + waveNum * 6,
+            angle: Math.random() * Math.PI * 2,
+            fireTimer: 3 + Math.random() * 4,
+            reward: 65 + waveNum * 15
+          });
+        }
+
+        for (let i = 0; i < shipCount; i++) {
+          const mesh = createEnemyMesh('ship');
+          mesh.position.set((i - 1) * 320 + (Math.random() - 0.5) * 140, 0, -700 - i * 420);
+          scene.add(mesh);
+          enemies.push({
+            type: 'ship',
+            name: 'DÜŞMAN FIRKATEYNİ',
+            mesh,
+            hp: 95 + waveNum * 25,
+            maxHp: 95 + waveNum * 25,
+            speed: 14,
+            angle: 0,
+            fireTimer: 4 + Math.random() * 3,
+            reward: 110 + waveNum * 20
+          });
+        }
+
+        showToast(`DALGA ${waveNum} BAŞLADI — ${enemies.length} Düşman Hedefi Tespit Edildi!`);
+        updateHudStats();
+      }
+
+      // ============================================================
+      // 6. WEAPONS, EXPLOSIONS & PARTICLES
+      // ============================================================
+      function spawnParticles(pos, color, count, speedScale) {
+        const mult = GFX_PROFILES[state.gfx].particles;
+        const n = Math.max(3, Math.floor(count * mult));
+        const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
+        const geo = new THREE.DodecahedronGeometry(1.4, 0);
+        for (let i = 0; i < n; i++) {
+          const m = new THREE.Mesh(geo, mat.clone());
+          m.position.copy(pos);
+          const v = new THREE.Vector3(
+            (Math.random() - 0.5) * 2,
+            (Math.random() - 0.5) * 2,
+            (Math.random() - 0.5) * 2
+          ).normalize().multiplyScalar((18 + Math.random() * 55) * speedScale);
+          scene.add(m);
+          particles.push({ mesh: m, vel: v, life: 0.55 + Math.random() * 0.45, maxLife: 1.0 });
+        }
+      }
+
+      function fireCannon() {
+        if (state.cannonCooldown > 0) return;
+        state.cannonCooldown = 0.085;
+        playSound('cannon');
+
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(kaanGroup.quaternion).normalize();
+        const muzzlePos = ship.pos.clone().add(forward.clone().multiplyScalar(8));
+        const mat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+        const bullet = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 4.5), mat);
+        bullet.position.copy(muzzlePos);
+        bullet.quaternion.copy(kaanGroup.quaternion);
+        scene.add(bullet);
+
+        projectiles.push({
+          type: 'cannon',
+          mesh: bullet,
+          vel: forward.multiplyScalar(580 + ship.speed),
+          damage: 14 + state.upgrades.weapons * 4,
+          life: 1.6,
+          target: null
+        });
+      }
+
+      function fireMissile() {
+        if (state.missiles <= 0) {
+          showToast('Füzeler yeniden yükleniyor...');
+          return;
+        }
+        state.missiles--;
+        playSound('missile');
+
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(kaanGroup.quaternion).normalize();
+        const startPos = ship.pos.clone().add(new THREE.Vector3(0, -1.2, 0));
+        const mGroup = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 3.6, 6), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+        body.rotation.x = Math.PI / 2;
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.8, 6), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+        tip.rotation.x = -Math.PI / 2;
+        tip.position.z = -2.1;
+        mGroup.add(body, tip);
+        mGroup.position.copy(startPos);
+        mGroup.quaternion.copy(kaanGroup.quaternion);
+        scene.add(mGroup);
+
+        projectiles.push({
+          type: 'missile',
+          mesh: mGroup,
+          vel: forward.multiplyScalar(320 + ship.speed),
+          damage: 68 + state.upgrades.weapons * 24,
+          life: 4.5,
+          target: state.lockProgress >= 0.85 ? state.lockedTarget : null
+        });
+        updateHudStats();
+      }
+
+      function triggerEvadeFlare() {
+        if (state.flareCooldown > 0) return;
+        state.flareCooldown = Math.max(2.5, 5.5 - state.upgrades.armor * 0.65);
+        state.barrelRollTimer = 0.65;
+        playSound('flare');
+        spawnParticles(ship.pos.clone(), 0xfbbf24, 14, 0.9);
+
+        // Deflect incoming enemy missiles
+        enemyProjectiles.forEach(ep => { ep.deflected = true; });
+        state.incomingWarning = 0;
+        showToast('FLARE BIRAKILDI — Füze Kilidi Bozuldu!');
+      }
+
+      // ============================================================
+      // 7. GRAPHICS QUALITY & RESIZE
+      // ============================================================
+      function applyGraphicsQuality(profileKey) {
+        state.gfx = profileKey;
+        const prof = GFX_PROFILES[profileKey];
+        if (renderer) {
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.pixelRatio));
+          renderer.shadowMap.enabled = prof.shadows;
+        }
+        if (dirLight) dirLight.castShadow = prof.shadows;
+        if (scene && scene.fog) scene.fog.far = prof.fogFar;
+        if (scene) rebuildClouds();
+
+        document.getElementById('hud-gfx-label').textContent = prof.label;
+
+        document.querySelectorAll('.gfx-opt, .mgfx-opt').forEach(btn => {
+          const active = btn.dataset.gfx === profileKey;
+          if (btn.classList.contains('gfx-opt')) {
+            btn.className = active
+              ? 'gfx-opt p-2 rounded-xl border-2 border-sky-400 bg-sky-500/20 text-center transition'
+              : 'gfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/60 text-center transition';
+          } else {
+            btn.className = active
+              ? 'mgfx-opt p-2 rounded-xl border-2 border-sky-400 bg-sky-500/25 text-xs font-bold text-white'
+              : 'mgfx-opt p-2 rounded-xl border border-slate-600 bg-slate-900/70 text-xs font-bold text-slate-300';
+          }
+        });
+      }
+
+      function onResize() {
+        if (!camera || !renderer) return;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+
+      // ============================================================
+      // 8. UI HELPERS & HANGAR LOGIC
+      // ============================================================
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast-box');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      function updateHudStats() {
+        document.getElementById('hud-wave').textContent = state.wave;
+        document.getElementById('hud-wave-m').textContent = state.wave;
+        document.getElementById('hud-enemies').textContent = enemies.length;
+        document.getElementById('hud-enemies-m').textContent = enemies.length;
+        document.getElementById('hud-credits').textContent = state.credits;
+        document.getElementById('hud-credits-m').textContent = state.credits;
+        document.getElementById('hud-missiles').textContent = state.missiles;
+
+        const hpPct = Math.max(0, Math.round((state.hp / state.maxHp) * 100));
+        document.getElementById('hud-hp-text').textContent = hpPct + '%';
+        document.getElementById('hud-hp-bar').style.width = hpPct + '%';
+      }
+
+      function renderHangar() {
+        document.getElementById('hangar-credits').textContent = state.credits;
+        const grid = document.getElementById('upgrade-grid');
+        grid.innerHTML = '';
+        UPGRADE_DEFS.forEach(u => {
+          const lvl = state.upgrades[u.id];
+          const isMax = lvl >= u.max;
+          const cost = u.baseCost * lvl;
+          const canBuy = !isMax && state.credits >= cost;
+
+          const card = document.createElement('div');
+          card.className = 'bg-slate-900/80 border border-slate-700 rounded-xl p-3 flex flex-col justify-between gap-2';
+          card.innerHTML = `
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold text-white">${u.name}</span>
+                <span class="font-hud text-[11px] text-amber-300">SVY ${lvl}/${u.max}</span>
+              </div>
+              <p class="text-[11px] text-slate-400 mt-0.5">${u.desc}</p>
+              <div class="flex gap-1 mt-2">
+                ${Array.from({ length: u.max }).map((_, idx) =>
+                  `<div class="h-1.5 flex-1 rounded-full ${idx < lvl ? 'bg-sky-400' : 'bg-slate-700'}"></div>`
+                ).join('')}
+              </div>
+            </div>
+            <button data-upg="${u.id}" class="upg-buy-btn w-full py-1.5 rounded-lg text-xs font-bold transition ${
+              isMax ? 'bg-emerald-900/50 text-emerald-300 cursor-default'
+              : canBuy ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+            }">
+              ${isMax ? '✓ MAKSİMUM SEVİYE' : `YÜKSELT (${cost} AR-GE)`}
+            </button>
+          `;
+          grid.appendChild(card);
+        });
+
+        grid.querySelectorAll('.upg-buy-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const id = btn.dataset.upg;
+            const def = UPGRADE_DEFS.find(x => x.id === id);
+            const lvl = state.upgrades[id];
+            const cost = def.baseCost * lvl;
+            if (lvl >= def.max || state.credits < cost) return;
+            state.credits -= cost;
+            state.upgrades[id]++;
+            state.maxHp = 100 + (state.upgrades.armor - 1) * 35;
+            state.hp = Math.min(state.maxHp, state.hp + 35);
+            state.maxMissiles = 6 + (state.upgrades.weapons - 1) * 2;
+            state.missiles = state.maxMissiles;
+            playSound('lock');
+            renderHangar();
+            updateHudStats();
+            showToast(`${def.name} Seviye ${state.upgrades[id]} oldu!`);
+          });
+        });
+      }
+
+      // ============================================================
+      // 9. MAIN SIMULATION LOOP
+      // ============================================================
+      let animId = null;
+      let lastTime = performance.now();
+      let fpsFrames = 0;
+      let fpsTimer = 0;
+
+      function update(dt) {
+        if (!state.running || state.paused || state.gameOver) {
+          // Gentle scenic orbit on start screen
+          if (!state.running && kaanGroup) {
+            const t = performance.now() * 0.0004;
+            kaanGroup.position.set(Math.sin(t) * 140, 220, Math.cos(t) * 140);
+            kaanGroup.rotation.set(0.05, t + Math.PI / 2, -0.22);
+            camera.position.set(kaanGroup.position.x + 28, kaanGroup.position.y + 11, kaanGroup.position.z + 28);
+            camera.lookAt(kaanGroup.position);
+          }
+          return;
+        }
+
+        // 1. Gather controls (Keyboard + Virtual Joystick)
+        let inputX = 0;
+        let inputY = 0;
+        if (keys['KeyA'] || keys['ArrowLeft']) inputX -= 1;
+        if (keys['KeyD'] || keys['ArrowRight']) inputX += 1;
+        if (keys['KeyW'] || keys['ArrowUp']) inputY += 1;
+        if (keys['KeyS'] || keys['ArrowDown']) inputY -= 1;
+
+        if (joy.active) {
+          inputX = joy.x;
+          inputY = -joy.y;
+        }
+        if (state.invertY) inputY = -inputY;
+
+        const boosting = (keys['KeyE'] || btnBoostHeld) && state.boost > 2;
+        const maxSpeed = 165 + state.upgrades.engine * 22;
+        const targetSpeed = boosting ? maxSpeed * 1.55 : maxSpeed;
+        ship.speed += (targetSpeed - ship.speed) * Math.min(1, dt * 4);
+
+        if (boosting) {
+          state.boost = Math.max(0, state.boost - dt * (28 - state.upgrades.engine * 3));
+        } else {
+          state.boost = Math.min(100, state.boost + dt * 14);
+        }
+
+        // Smooth arcade-sim flight kinematics with auto-leveling
+        const turnRate = 1.65 + state.upgrades.engine * 0.1;
+        ship.yaw -= inputX * turnRate * dt;
+        const targetPitch = inputY * 0.72;
+        ship.pitch += (targetPitch - ship.pitch) * Math.min(1, dt * 5.2);
+        const targetRoll = -inputX * 0.88;
+        ship.roll += (targetRoll - ship.roll) * Math.min(1, dt * 6.5);
+
+        if (state.barrelRollTimer > 0) {
+          state.barrelRollTimer = Math.max(0, state.barrelRollTimer - dt);
+          ship.rollVisualOffset = (1 - state.barrelRollTimer / 0.65) * Math.PI * 2;
+        } else {
+          ship.rollVisualOffset = 0;
+        }
+
+        const euler = new THREE.Euler(ship.pitch, ship.yaw, ship.roll, 'YXZ');
+        kaanGroup.quaternion.setFromEuler(euler);
+        kaanVisual.rotation.z = ship.rollVisualOffset;
+
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(kaanGroup.quaternion);
+        ship.pos.addScaledVector(forward, ship.speed * dt);
+
+        // Soft altitude & arena boundaries
+        if (ship.pos.y < 32) { ship.pos.y = 32; if (ship.pitch < 0) ship.pitch *= 0.5; }
+        if (ship.pos.y > 950) { ship.pos.y = 950; }
+        const bound = 3400;
+        if (Math.abs(ship.pos.x) > bound) ship.pos.x = Math.sign(ship.pos.x) * bound;
+        if (Math.abs(ship.pos.z) > bound) ship.pos.z = Math.sign(ship.pos.z) * bound;
+
+        kaanGroup.position.copy(ship.pos);
+
+        // Dynamic Afterburner visuals & engine sound
+        const abScale = boosting ? 1.75 + Math.random() * 0.35 : 0.75 + Math.random() * 0.18;
+        afterburnerL.scale.set(1, 1, abScale);
+        afterburnerR.scale.set(1, 1, abScale);
+        afterburnerL.material.color.setHex(boosting ? 0xf97316 : 0x38bdf8);
+        afterburnerR.material.color.setHex(boosting ? 0xf97316 : 0x38bdf8);
+
+        if (engineOsc && engineGain) {
+          engineOsc.frequency.value = 62 + (ship.speed / 280) * 58;
+          engineGain.gain.value = state.muted ? 0 : (boosting ? 0.08 : 0.04);
+        }
+
+        // Smooth Third-Person Chase Camera
+        const camOffset = new THREE.Vector3(0, 6.8, boosting ? 24.5 : 21.5).applyQuaternion(kaanGroup.quaternion);
+        const desiredCamPos = ship.pos.clone().add(camOffset);
+        camera.position.lerp(desiredCamPos, Math.min(1, dt * 8));
+        const lookAtPos = ship.pos.clone().add(forward.clone().multiplyScalar(55));
+        camera.lookAt(lookAtPos);
+        const targetFov = boosting ? 76 : 64;
+        if (Math.abs(camera.fov - targetFov) > 0.1) {
+          camera.fov += (targetFov - camera.fov) * dt * 6;
+          camera.updateProjectionMatrix();
+        }
+
+        // Cooldowns & Continuous Firing
+        if (state.cannonCooldown > 0) state.cannonCooldown -= dt;
+        if (state.flareCooldown > 0) state.flareCooldown = Math.max(0, state.flareCooldown - dt);
+        if (keys['Space'] || btnFireHeld) fireCannon();
+
+        // Missile auto-reload
+        if (state.missiles < state.maxMissiles) {
+          state.missileReloadTimer += dt;
+          const reloadNeed = Math.max(1.8, 3.8 - state.upgrades.radar * 0.45);
+          if (state.missileReloadTimer >= reloadNeed) {
+            state.missileReloadTimer = 0;
+            state.missiles++;
+            updateHudStats();
+          }
+        }
+
+        // 2. Update Enemies & AESA Target Locking
+        const lockRange = 1200 + state.upgrades.radar * 320;
+        let bestTarget = null;
+        let bestScore = Infinity;
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const e = enemies[i];
+          if (e.type === 'jet') {
+            e.angle += dt * 0.35;
+            const toPlayer = ship.pos.clone().sub(e.mesh.position);
+            const dist = toPlayer.length();
+            const desiredDir = dist > 480
+              ? toPlayer.normalize()
+              : new THREE.Vector3(Math.cos(e.angle), Math.sin(e.angle * 0.7) * 0.25, Math.sin(e.angle)).normalize();
+            e.mesh.position.addScaledVector(desiredDir, e.speed * dt);
+            if (e.mesh.position.y < 90) e.mesh.position.y = 90;
+            e.mesh.lookAt(e.mesh.position.clone().add(desiredDir));
+          } else {
+            e.mesh.position.z += e.speed * dt;
+            if (e.mesh.position.z > 1400) e.mesh.position.z = -1400;
+          }
+
+          // Enemy firing
+          e.fireTimer -= dt;
+          const dToPlayer = e.mesh.position.distanceTo(ship.pos);
+          if (e.fireTimer <= 0 && dToPlayer < 1350) {
+            e.fireTimer = Math.max(3.2, 6.2 - state.wave * 0.35) + Math.random() * 2;
+            const epMesh = new THREE.Mesh(
+              new THREE.SphereGeometry(1.4, 6, 6),
+              new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+            );
+            epMesh.position.copy(e.mesh.position);
+            scene.add(epMesh);
+            enemyProjectiles.push({
+              mesh: epMesh,
+              vel: ship.pos.clone().sub(e.mesh.position).normalize().multiplyScalar(235 + state.wave * 10),
+              life: 4.0,
+              deflected: false
+            });
+            state.incomingWarning = 2.6;
+          }
+
+          // Check AESA forward lock cone
+          const rel = e.mesh.position.clone().sub(ship.pos);
+          const dist = rel.length();
+          if (dist < lockRange) {
+            const dot = rel.normalize().dot(forward);
+            if (dot > 0.86) {
+              const score = dist * (1.1 - dot);
+              if (score < bestScore) {
+                bestScore = score;
+                bestTarget = e;
+              }
+            }
+          }
+        }
+
+        if (bestTarget) {
+          if (state.lockedTarget === bestTarget) {
+            state.lockProgress = Math.min(1, state.lockProgress + dt * (1.5 + state.upgrades.radar * 0.4));
+          } else {
+            state.lockedTarget = bestTarget;
+            state.lockProgress = 0.25;
+          }
+          if (state.lockProgress >= 0.85 && performance.now() - lastLockBeep > 420) {
+            lastLockBeep = performance.now();
+            playSound('lock');
+          }
+        } else {
+          state.lockedTarget = null;
+          state.lockProgress = 0;
+        }
+
+        // 3. Update Player Projectiles
+        for (let i = projectiles.length - 1; i >= 0; i--) {
+          const p = projectiles[i];
+          p.life -= dt;
+          if (p.type === 'missile' && p.target && enemies.includes(p.target)) {
+            const desired = p.target.mesh.position.clone().sub(p.mesh.position).normalize().multiplyScalar(430);
+            p.vel.lerp(desired, Math.min(1, dt * 6.5));
+            p.mesh.lookAt(p.mesh.position.clone().add(p.vel));
+            if (Math.random() < 0.5) spawnParticles(p.mesh.position, 0xe2e8f0, 1, 0.18);
+          }
+          p.mesh.position.addScaledVector(p.vel, dt);
+
+          let hit = false;
+          for (let j = enemies.length - 1; j >= 0; j--) {
+            const e = enemies[j];
+            const hitRadius = e.type === 'ship' ? 32 : 18;
+            if (p.mesh.position.distanceTo(e.mesh.position) < hitRadius) {
+              e.hp -= p.damage;
+              spawnParticles(p.mesh.position, 0xf97316, 7, 0.6);
+              hit = true;
+              if (e.hp <= 0) {
+                playSound('explosion');
+                spawnParticles(e.mesh.position, 0xef4444, 22, 1.4);
+                spawnParticles(e.mesh.position, 0xfbbf24, 14, 1.0);
+                scene.remove(e.mesh);
+                enemies.splice(j, 1);
+                state.kills++;
+                state.credits += e.reward;
+                if (state.lockedTarget === e) state.lockedTarget = null;
+                updateHudStats();
+              }
+              break;
+            }
+          }
+
+          if (hit || p.life <= 0) {
+            scene.remove(p.mesh);
+            projectiles.splice(i, 1);
+          }
+        }
+
+        // 4. Update Enemy Projectiles
+        for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+          const ep = enemyProjectiles[i];
+          ep.life -= dt;
+          if (!ep.deflected) {
+            const toP = ship.pos.clone().sub(ep.mesh.position).normalize().multiplyScalar(240 + state.wave * 10);
+            ep.vel.lerp(toP, Math.min(1, dt * 1.4));
+          } else {
+            ep.vel.y -= 90 * dt;
+          }
+          ep.mesh.position.addScaledVector(ep.vel, dt);
+
+          if (!ep.deflected && state.barrelRollTimer <= 0 && ep.mesh.position.distanceTo(ship.pos) < 12) {
+            state.hp -= 16;
+            playSound('explosion');
+            const vig = document.getElementById('damage-vignette');
+            vig.classList.add('hit');
+            setTimeout(() => vig.classList.remove('hit'), 260);
+            scene.remove(ep.mesh);
+            enemyProjectiles.splice(i, 1);
+            updateHudStats();
+            if (state.hp <= 0) {
+              triggerGameOver();
+              return;
+            }
+            continue;
+          }
+          if (ep.life <= 0) {
+            scene.remove(ep.mesh);
+            enemyProjectiles.splice(i, 1);
+          }
+        }
+
+        // 5. Update Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const pt = particles[i];
+          pt.life -= dt;
+          pt.mesh.position.addScaledVector(pt.vel, dt);
+          const s = Math.max(0.01, pt.life / pt.maxLife);
+          pt.mesh.scale.setScalar(s * 1.6);
+          pt.mesh.material.opacity = s;
+          if (pt.life <= 0) {
+            scene.remove(pt.mesh);
+            particles.splice(i, 1);
+          }
+        }
+
+        // 6. Check Wave Clear
+        if (enemies.length === 0) {
+          state.wave++;
+          state.credits += 100;
+          state.hp = Math.min(state.maxHp, state.hp + 25);
+          state.missiles = state.maxMissiles;
+          spawnWave(state.wave);
+        }
+
+        // 7. Update Dynamic HUD Elements
+        document.getElementById('hud-speed').textContent = Math.round(ship.speed * 5.8);
+        document.getElementById('hud-alt').textContent = Math.round(ship.pos.y * 3.2);
+        document.getElementById('hud-boost-text').textContent = Math.round(state.boost) + '%';
+        document.getElementById('hud-boost-bar').style.width = Math.round(state.boost) + '%';
+        document.getElementById('hud-flare-cd').textContent = state.flareCooldown > 0 ? state.flareCooldown.toFixed(1) + 's' : 'HAZIR';
+
+        const warnEl = document.getElementById('missile-warning');
+        if (state.incomingWarning > 0) {
+          state.incomingWarning -= dt;
+          warnEl.classList.remove('hidden');
+        } else {
+          warnEl.classList.add('hidden');
+        }
+
+        updateLockBox();
+        updateMiniRadar();
+      }
+
+      function updateLockBox() {
+        const box = document.getElementById('lock-box');
+        if (!state.lockedTarget || !enemies.includes(state.lockedTarget)) {
+          box.style.display = 'none';
+          return;
+        }
+        const pos = state.lockedTarget.mesh.position.clone().project(camera);
+        if (pos.z > 1) {
+          box.style.display = 'none';
+          return;
+        }
+        const x = (pos.x * 0.5 + 0.5) * window.innerWidth;
+        const y = (-pos.y * 0.5 + 0.5) * window.innerHeight;
+        box.style.display = 'block';
+        box.style.left = x + 'px';
+        box.style.top = y + 'px';
+
+        const locked = state.lockProgress >= 0.85;
+        box.className = locked
+          ? 'border-2 border-rose-500 rounded-sm lock-locked'
+          : 'border-2 border-emerald-400 rounded-sm';
+        const lbl = document.getElementById('lock-label');
+        lbl.textContent = locked ? 'KİLİTLENDİ — FÜZE AT!' : state.lockedTarget.name;
+        lbl.className = locked
+          ? 'absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] font-hud font-bold px-1.5 py-0.5 rounded bg-rose-600 text-white'
+          : 'absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap text-[10px] font-hud font-bold px-1.5 py-0.5 rounded bg-slate-950/80 text-emerald-300 border border-emerald-400/40';
+        const dist = Math.round(state.lockedTarget.mesh.position.distanceTo(ship.pos));
+        document.getElementById('lock-dist').textContent = dist + 'm';
+      }
+
+      function updateMiniRadar() {
+        const dots = document.getElementById('radar-dots');
+        dots.innerHTML = '';
+        const range = 1800;
+        const cosY = Math.cos(-ship.yaw);
+        const sinY = Math.sin(-ship.yaw);
+        enemies.forEach(e => {
+          const dx = e.mesh.position.x - ship.pos.x;
+          const dz = e.mesh.position.z - ship.pos.z;
+          const rx = (dx * cosY - dz * sinY) / range;
+          const rz = (dx * sinY + dz * cosY) / range;
+          if (Math.hypot(rx, rz) > 0.92) return;
+          const dot = document.createElement('div');
+          dot.className = 'absolute w-1.5 h-1.5 rounded-full -translate-x-1/2 -translate-y-1/2 ' + (e.type === 'ship' ? 'bg-amber-400' : 'bg-rose-500');
+          dot.style.left = (50 + rx * 44) + '%';
+          dot.style.top = (50 + rz * 44) + '%';
+          dots.appendChild(dot);
+        });
+      }
+
+      function triggerGameOver() {
+        state.gameOver = true;
+        document.getElementById('go-wave').textContent = state.wave;
+        document.getElementById('go-kills').textContent = state.kills;
+        document.getElementById('go-credits').textContent = state.credits;
+        document.getElementById('gameover-modal').classList.remove('hidden');
+      }
+
+      function startNewMission() {
+        initAudio();
+        state.running = true;
+        state.paused = false;
+        state.gameOver = false;
+        state.wave = 1;
+        state.kills = 0;
+        state.maxHp = 100 + (state.upgrades.armor - 1) * 35;
+        state.hp = state.maxHp;
+        state.boost = 100;
+        state.maxMissiles = 6 + (state.upgrades.weapons - 1) * 2;
+        state.missiles = state.maxMissiles;
+        state.flareCooldown = 0;
+        state.incomingWarning = 0;
+
+        ship.pos.set(0, 260, 720);
+        ship.yaw = 0;
+        ship.pitch = 0;
+        ship.roll = 0;
+
+        projectiles.forEach(p => scene.remove(p.mesh));
+        projectiles.length = 0;
+        enemyProjectiles.forEach(ep => scene.remove(ep.mesh));
+        enemyProjectiles.length = 0;
+
+        document.getElementById('start-modal').classList.add('hidden');
+        document.getElementById('gameover-modal').classList.add('hidden');
+        document.getElementById('settings-modal').classList.add('hidden');
+        document.getElementById('hangar-modal').classList.add('hidden');
+        document.getElementById('hud-layer').classList.remove('hidden');
+        document.getElementById('reticle').classList.remove('hidden');
+
+        spawnWave(1);
+        updateHudStats();
+      }
+
+      function animate(now) {
+        animId = requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        fpsFrames++;
+        fpsTimer += dt;
+        if (fpsTimer >= 0.5) {
+          document.getElementById('hud-fps').textContent = Math.round(fpsFrames / fpsTimer) + ' FPS';
+          fpsFrames = 0;
+          fpsTimer = 0;
+        }
+
+        update(dt);
+        renderer.render(scene, camera);
+      }
+
+      // ============================================================
+      // 10. INITIALIZATION & EVENT BINDINGS
+      // ============================================================
+      function bindUI() {
+        // Map selection on start screen
+        document.querySelectorAll('.map-opt').forEach(btn => {
+          btn.addEventListener('click', () => {
+            buildEnvironment(btn.dataset.map);
+            document.querySelectorAll('.map-opt').forEach(b => {
+              const active = b.dataset.map === state.map;
+              const spanCls = b.dataset.map === 'southeastern' ? ' col-span-2 sm:col-span-2' : '';
+              b.className = (active
+                ? 'map-opt text-left p-2 rounded-xl border-2 border-sky-400 bg-sky-500/20 transition'
+                : 'map-opt text-left p-2 rounded-xl border border-slate-600 bg-slate-900/60 hover:border-sky-400/60 transition') + spanCls;
+            });
+          });
+        });
+
+        // Map selection in settings modal
+        document.querySelectorAll('.mmap-opt').forEach(btn => {
+          btn.addEventListener('click', () => {
+            buildEnvironment(btn.dataset.map);
+            showToast(`${MAP_META[state.map].name} bölgesine geçildi`);
+          });
+        });
+
+        // Graphics profile selectors
+        document.querySelectorAll('.gfx-opt, .mgfx-opt').forEach(btn => {
+          btn.addEventListener('click', () => applyGraphicsQuality(btn.dataset.gfx));
+        });
+
+        // Livery buttons
+        document.querySelectorAll('.livery-opt').forEach(btn => {
+          btn.addEventListener('click', () => applyLivery(btn.dataset.livery));
+        });
+
+        // Start & Retry
+        document.getElementById('btn-start-game').addEventListener('click', startNewMission);
+        document.getElementById('btn-retry').addEventListener('click', startNewMission);
+        document.getElementById('btn-restart-mission').addEventListener('click', startNewMission);
+
+        // Hangar & Settings Modals
+        document.getElementById('btn-hangar').addEventListener('click', () => {
+          state.paused = true;
+          renderHangar();
+          document.getElementById('hangar-modal').classList.remove('hidden');
+        });
+        document.getElementById('btn-close-hangar').addEventListener('click', () => {
+          state.paused = false;
+          document.getElementById('hangar-modal').classList.add('hidden');
+        });
+        document.getElementById('btn-settings').addEventListener('click', () => {
+          state.paused = true;
+          applyGraphicsQuality(state.gfx);
+          document.getElementById('settings-modal').classList.remove('hidden');
+        });
+        document.getElementById('btn-close-settings').addEventListener('click', () => {
+          state.paused = false;
+          document.getElementById('settings-modal').classList.add('hidden');
+        });
+
+        document.getElementById('toggle-invert-y').addEventListener('change', e => {
+          state.invertY = e.target.checked;
+        });
+
+        document.getElementById('btn-mute').addEventListener('click', () => {
+          state.muted = !state.muted;
+          document.getElementById('btn-mute').textContent = state.muted ? '🔇' : '🔊';
+        });
+
+        // Action Buttons (Touch + Mouse)
+        const cannonBtn = document.getElementById('btn-cannon');
+        ['pointerdown'].forEach(ev => cannonBtn.addEventListener(ev, () => { initAudio(); btnFireHeld = true; }));
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cannonBtn.addEventListener(ev, () => { btnFireHeld = false; }));
+
+        const boostBtn = document.getElementById('btn-boost');
+        boostBtn.addEventListener('pointerdown', () => { initAudio(); btnBoostHeld = true; });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => boostBtn.addEventListener(ev, () => { btnBoostHeld = false; }));
+
+        document.getElementById('btn-missile').addEventListener('pointerdown', () => { initAudio(); fireMissile(); });
+        document.getElementById('btn-evade').addEventListener('pointerdown', () => { initAudio(); triggerEvadeFlare(); });
+
+        // Virtual Joystick (Pointer Events work for both Touch & Mouse!)
+        const jZone = document.getElementById('joystick-zone');
+        const jKnob = document.getElementById('joystick-knob');
+        const maxR = 42;
+
+        function updateJoy(clientX, clientY) {
+          const rect = jZone.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          let dx = clientX - cx;
+          let dy = clientY - cy;
+          const dist = Math.hypot(dx, dy);
+          if (dist > maxR) {
+            dx = (dx / dist) * maxR;
+            dy = (dy / dist) * maxR;
+          }
+          jKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+          joy.x = dx / maxR;
+          joy.y = dy / maxR;
+        }
+
+        jZone.addEventListener('pointerdown', e => {
+          initAudio();
+          joy.active = true;
+          joy.id = e.pointerId;
+          jZone.setPointerCapture(e.pointerId);
+          updateJoy(e.clientX, e.clientY);
+        });
+        jZone.addEventListener('pointermove', e => {
+          if (!joy.active || e.pointerId !== joy.id) return;
+          updateJoy(e.clientX, e.clientY);
+        });
+        function resetJoy(e) {
+          if (!joy.active || e.pointerId !== joy.id) return;
+          joy.active = false;
+          joy.x = 0; joy.y = 0;
+          jKnob.style.transform = 'translate(0px, 0px)';
+        }
+        jZone.addEventListener('pointerup', resetJoy);
+        jZone.addEventListener('pointercancel', resetJoy);
+
+        // Keyboard Listeners
+        window.addEventListener('keydown', e => {
+          keys[e.code] = true;
+          if (!state.running || state.paused || state.gameOver) return;
+          if (e.code === 'KeyF' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+            initAudio();
+            fireMissile();
+          } else if (e.code === 'KeyQ') {
+            initAudio();
+            triggerEvadeFlare();
+          }
+        });
+        window.addEventListener('keyup', e => { keys[e.code] = false; });
+        window.addEventListener('resize', onResize);
+      }
+
+      window.onload = function () {
+        const container = document.getElementById('game-container');
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 1, 7000);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.9);
+        scene.add(hemiLight);
+
+        dirLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
+        dirLight.position.set(450, 820, 350);
+        scene.add(dirLight);
+
+        buildKaanAircraft();
+        buildEnvironment('istanbul');
+        applyGraphicsQuality('medium');
+        bindUI();
+
+        if (animId) cancelAnimationFrame(animId);
+        lastTime = performance.now();
+        animate(lastTime);
+      };
+    })();
+  </script>
+</body>
+</html>
