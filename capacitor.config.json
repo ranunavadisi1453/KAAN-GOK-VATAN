@@ -1,0 +1,9 @@
+{
+  "appId": "com.kaan.gokvatan3d",
+  "appName": "KAAN Gok Vatan 3D",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#070d19"
+  }
+}
